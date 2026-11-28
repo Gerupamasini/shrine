@@ -688,3 +688,201 @@ body:not(.exploring) #minimap-wrap,
 .driving footer, .driving .title, .hide-ui #vehicle-hud, .hide-ui #vehicle-prompt { display: none; }
 .driving #settings-button { margin-left: auto; }
 @media (max-width: 650px) { #vehicle-hud { width: 160px; right: 12px; bottom: 16px; } }
+
+/* ---- loading bar ---- */
+#load-bar {
+  height: 2px;
+  margin-top: 10px;
+  width: min(320px, 80vw);
+  background: #ffffff1c;
+  overflow: hidden;
+}
+#load-bar i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: #d8c79d;
+  transition: width 0.4s ease;
+}
+
+/* ---- settings: preferences and the notebook of sights ---- */
+#settings output:not(#time-value) {
+  float: right;
+  font-family: system-ui;
+  font-size: 11px;
+  color: #d8c79d;
+}
+#settings h3 output {
+  float: right;
+}
+.sights {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 10px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 10px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+.sights li {
+  color: #dedbc166;
+}
+.sights li::before {
+  content: "○ ";
+}
+.sights li.found {
+  color: #eadfbf;
+}
+.sights li.found::before {
+  content: "● ";
+  color: #c9734e;
+}
+.link-button {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin-bottom: 22px;
+  font-size: 10px;
+  color: #d6c69bb0;
+  text-decoration: underline;
+}
+
+/* ---- a sight found ---- */
+#toast {
+  position: fixed;
+  left: 50%;
+  top: 18%;
+  transform: translateX(-50%);
+  min-width: 260px;
+  max-width: min(440px, 86vw);
+  padding: 16px 26px 18px;
+  text-align: center;
+  background: linear-gradient(180deg, #13251ee8, #10201ad0);
+  border-top: 1px solid #d9c38d66;
+  border-bottom: 1px solid #d9c38d66;
+  box-shadow: 0 10px 40px #0006;
+  pointer-events: none;
+  animation: toast-in 0.6s ease both;
+  transition: opacity 0.7s ease;
+}
+#toast.out {
+  opacity: 0;
+}
+#toast small {
+  display: block;
+  font-size: 9px;
+  letter-spacing: 0.3em;
+  color: #d6b979;
+}
+#toast strong {
+  display: block;
+  font-size: 22px;
+  font-weight: 400;
+  letter-spacing: 0.2em;
+  margin: 8px 0 6px;
+}
+#toast span {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: #e5e0cbcc;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+.hide-ui #toast {
+  display: none;
+}
+
+/* ---- touch controls ---- */
+#touch {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+#touch .stick {
+  position: fixed;
+  width: 120px;
+  height: 120px;
+  margin: -60px 0 0 -60px;
+  border-radius: 50%;
+  border: 1px solid #f1ecdb40;
+  background: #0d1c1626;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+#touch .stick.on {
+  opacity: 1;
+}
+#touch .knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: #f1ecdb4d;
+  transform: translate(-50%, -50%);
+}
+.touch-buttons {
+  position: fixed;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(90px, env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: repeat(2, 64px);
+  gap: 12px;
+  pointer-events: auto;
+}
+.touch-buttons button {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  border: 1px solid #f1ecdb55;
+  background: #10201ab3;
+  color: #f1ecdb;
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  touch-action: none;
+}
+.touch-buttons button.on {
+  background: #b8763eb3;
+}
+.touching .control-hint,
+.touching #crosshair {
+  display: none;
+}
+body:not(.exploring) #touch,
+.hide-ui #touch {
+  display: none;
+}
+
+/* ---- the prompt at the offertory box ---- */
+#act-prompt {
+  position: fixed;
+  left: 50%;
+  bottom: 120px;
+  transform: translateX(-50%);
+  font-size: 13px;
+  letter-spacing: 0.12em;
+  padding: 9px 16px;
+  background: #10201ac0;
+  border: 1px solid #e9dfbe40;
+  pointer-events: none;
+}
+#act-prompt kbd {
+  font: inherit;
+  border: 1px solid #e9dfbe80;
+  padding: 1px 5px;
+  margin-right: 6px;
+}
+.hide-ui #act-prompt,
+.driving #act-prompt {
+  display: none;
+}

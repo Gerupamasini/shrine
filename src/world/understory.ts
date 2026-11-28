@@ -50,7 +50,7 @@ export class Understory implements System {
         // lookout view cone: bushes must stay below the sight line down to the village
         if (ld < 230) {
           const az = (Math.atan2(ldx, -ldz) * 180) / Math.PI;
-          const inCone = (ld < 190 && Math.abs(((az - lk[3] + 540) % 360) - 180) < 38) || Math.abs(((az - 286 + 540) % 360) - 180) < 17;
+          const inCone = ld < 190 && Math.abs(((az - lk[3] + 540) % 360) - 180) < 38;
           const sight = lk[1] - 2.0 - ld * Math.tan((13 * Math.PI) / 180);
           if (inCone && h.sample(xx, zz) + 5.5 > sight) continue;
         }
@@ -83,7 +83,9 @@ function crossedQuads() {
     const base = pos.length / 3;
     pos.push(...q.attributes.position.array);
     uv.push(...q.attributes.uv.array);
-    for (let i = 0; i < q.attributes.position.count; i++) nrm.push(qi ? 1 : 0, 0.6, qi ? 0 : 1);
+    // normals mostly up, as for a rounded bush: seen from above (the lookout, the stair) the cards
+    // took the light of a vertical sheet and read as black holes in the meadow
+    for (let i = 0; i < q.attributes.position.count; i++) nrm.push(qi ? 0.55 : 0, 1.0, qi ? 0 : 0.55);
     idx.push(...Array.from(q.index!.array, (v) => v + base));
   });
   g.setAttribute("position", new T.Float32BufferAttribute(pos, 3));

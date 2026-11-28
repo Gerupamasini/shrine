@@ -28,6 +28,9 @@ export class Walker {
   vel = new T.Vector2();
   /** camera dip on landing, decays to 0 */
   landing = 0;
+  /** walking and running speed (m/s), set from the walker's preferences (src/prefs.ts) */
+  walkSpeed = 2.3;
+  runSpeed = 6.5;
   private jumpBuffer = 0;
   private airTime = 0;
   private ascending = false;
@@ -231,7 +234,8 @@ export class Walker {
       this.position.set(p.x, p.y - HALF - RADIUS + EYE, p.z);
       return;
     }
-    const speed = run ? 7.8 : 1.45;
+    // (an analog stick moves slower than full tilt: |dir| < 1)
+    const speed = run ? this.runSpeed : this.walkSpeed;
     // ground: responsive acceleration; air: momentum with a little steering
     const accel = this.grounded ? 12 : 1.6;
     const k = Math.min(1, accel * dt);

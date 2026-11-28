@@ -2747,12 +2747,14 @@ forest_density = np.where(pre, 0, forest_density)
 forest_density = np.where(is_paddy | ((road_d < 6) & (Z > ROAD_Z0 - 1.0)) | (rd < RB + _sec['run'] + _sec['cap'] + 1.0), 0, forest_density)
 forest_density = forest_density * smoothstep(2.5, 5.0, farm_d) * smoothstep(1.6, 4.0, stream_d) * smoothstep(-1.0, 5.0, temple_d)
 # below the lookout the trees are kept low for the view: that slope is a mown meadow (kusachi),
-# not bare forest floor
+# not bare forest floor. (There was a second sector kept open towards the sunset, WNW; it left the
+# cedar grove along the stair standing in a meadow, and the sunset no longer comes through a
+# saddle: the grove keeps its forest floor.)
 _ldx, _ldz = X - LOOKOUT[0], Z - LOOKOUT[2]
 _ld = np.hypot(_ldx, _ldz)
 _laz = np.arctan2(_ldx, -_ldz)
 _adiff = lambda a_, b_: np.abs((a_ - b_ + np.pi) % (2 * np.pi) - np.pi)
-_cone = ((_ld < 195) & (_adiff(_laz, LOOK_DIR) < math.radians(40))) | ((_ld < 235) & (_adiff(_laz, SUN_AZ) < math.radians(18)))
+_cone = (_ld < 195) & (_adiff(_laz, LOOK_DIR) < math.radians(40))
 forest_density = np.where(_cone & (_ld > 12), forest_density * 0.15, forest_density)
 # Forest stands. The hills are not one even wood: the lower slopes near the village are mostly sugi
 # and hinoki plantations (planted in rows, one age to a stand), with here and there a stand replanted
@@ -2785,7 +2787,9 @@ _stand_id = _stand_id.reshape(X.shape)
 _stand_kind = np.array([{"plantation": 0, "natural": 1, "young": 2, "clearcut": 3}[st_["kind"]] for st_ in STAND])[_stand_id]
 # a clear-cut is open ground (grass, brush, stumps) until it is replanted
 forest_density = np.where(_stand_kind == 3, forest_density * 0.12, forest_density)
-rock = smoothstep(50, 62, slope) * (1 - is_paddy)
+# bare rock only on the steepest faces: an earth bank of 50 degrees is grown over (shrubs, ferns),
+# and the large flat faces textured as rock read as concrete slabs
+rock = smoothstep(57, 68, slope) * (1 - is_paddy)
 # River bed: wet cobbles at and under the water, dry grey gravel on the bars, grass over the high bars.
 WLg = water_level(Z)
 above = hq - WLg
@@ -3016,9 +3020,7 @@ def view_blocked(x, z, top=None):
     if dist < 230:
         az = math.atan2(dx, -dz_) % (2 * math.pi)
         in_view = dist < 190 and abs((az - LOOK_DIR + math.pi) % (2 * math.pi) - math.pi) < math.radians(38)
-        # second sector towards the 17:30-18:30 sun (azimuth 281-290 deg): the sunset stays visible
-        in_sun = abs((az - SUN_AZ + math.pi) % (2 * math.pi) - math.pi) < math.radians(17)
-        if in_view or in_sun:
+        if in_view:
             # trees may grow in the view cone if their crowns stay below the sight line
             sight = LOOKOUT[1] + 1.62 - 2.0 - dist * math.tan(math.radians(13.0))
             if top is None or top > sight:

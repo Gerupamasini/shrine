@@ -30,8 +30,9 @@
           杉の木陰を抜けて、夕暮れの村を見渡す。<br />行き先も、時間も、あなたの歩幅で。
         </p>
         <button id="enter">山里を歩く <span>↗</span></button
-        ><small>WASD 移動　・　マウス 視点　・　Shift 走る　・　Space 跳ぶ　・　M 地図</small>
+        ><small>WASD 移動　・　マウス 視点　・　Shift 走る　・　Space 跳ぶ　・　M 地図　・　ゲームパッド／タッチ対応</small>
         <div id="loading">地形と風景を読み込んでいます…</div>
+        <div id="load-bar" aria-hidden="true"><i></i></div>
       </section>
       <div id="minimap-wrap" hidden>
         <canvas id="minimap" aria-label="周辺の地図（クリックで全体図）" title="クリックで全体図（M）"></canvas>
@@ -77,6 +78,7 @@
       <div id="crosshair" hidden></div>
       <div id="resume" hidden>マウスを動かすと見回せます</div>
       <div id="vehicle-prompt" hidden><kbd>E</kbd> 軽トラに乗る</div>
+      <div id="act-prompt" hidden><kbd>E</kbd> お参りする</div>
       <section id="vehicle-hud" hidden aria-label="運転情報"></section>
       <aside id="settings" hidden>
         <div class="panel-top">
@@ -102,6 +104,27 @@
         <div class="setting-row">
           <span>環境音</span><button id="audio">オフ</button>
         </div>
+        <h3>操作</h3>
+        <label
+          >歩く速さ<select id="pref-pace">
+            <option value="slow">ゆっくり（1.4m/s）</option>
+            <option value="normal">ふつう（2.3m/s）</option>
+            <option value="brisk">はやめ（3.2m/s）</option>
+          </select></label
+        ><label
+          >視点の操作<select id="pref-look">
+            <option value="hover">マウスを動かすだけ</option>
+            <option value="click">クリックしてから（Escで解除）</option>
+          </select></label
+        ><label
+          >マウスの感度 <output id="pref-sens-value">1.0</output
+          ><input id="pref-sens" type="range" min="0.3" max="3" value="1" step="0.1" /></label
+        ><label
+          >視野の広さ <output id="pref-fov-value">60°</output
+          ><input id="pref-fov" type="range" min="45" max="80" value="60" step="1" /></label
+        ><label class="check"><input id="pref-invert" type="checkbox" />上下の視点を反転</label
+        ><label class="check"><input id="pref-bob" type="checkbox" checked />歩くときの視点の揺れ</label>
+        <p class="micro">ゲームパッド：左スティック 移動・右スティック 視点・A 跳ぶ・左スティック押し込み 走る・Y 乗り降り・Back 地図・Start 設定<br />タッチ：左手で移動、右側をなぞって見回す</p>
         <label class="check"
           ><input id="free" type="checkbox" />撮影用フリーカメラ
           <span>F</span></label
@@ -126,6 +149,9 @@
           ><button data-place="sawa">沢</button
           ><button data-place="clinic">診療所</button>
         </div>
+        <h3>見どころ帳 <output id="sights-count">0 / 0</output></h3>
+        <ul id="sights-list" class="sights"></ul>
+        <button id="sights-reset" class="link-button">見どころ帳をはじめから</button>
         <div class="setting-row">
           <span>地図</span><button id="open-map">全体図を開く（M）</button>
         </div>
@@ -156,6 +182,16 @@
           ><span class="control-hint">E 車に乗る　/　Space 跳ぶ　/　M 地図　/　F 撮影　/　H 表示</span>
         </div>
       </footer>
+      <div id="toast" role="status" hidden></div>
+      <div id="touch" hidden>
+        <div class="stick"><div class="knob"></div></div>
+        <div class="touch-buttons">
+          <button id="touch-use" hidden>乗る</button>
+          <button id="touch-map">地図</button>
+          <button id="touch-run">走る</button>
+          <button id="touch-jump">跳ぶ</button>
+        </div>
+      </div>
       <output id="stats" hidden></output>
       <div id="error" role="alert" hidden></div>
     </main>

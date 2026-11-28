@@ -147,9 +147,11 @@ export class VehicleFleet {
       this.walker.speed = 0; this.walker.grounded = false;
     }
   }
+  /** the walker's field of view (their preference), restored on leaving a car */
+  walkFov = 60;
   updateCamera(camera: T.PerspectiveCamera, dt: number) {
     const car = this.active;
-    if (!car) { if (camera.fov !== 55) { camera.fov = 55; camera.near = .1; camera.updateProjectionMatrix(); } return false; }
+    if (!car) { if (camera.fov !== this.walkFov) { camera.fov = this.walkFov; camera.near = .1; camera.updateProjectionMatrix(); } return false; }
     const speed = Math.abs(car.sim.speed), fast = Math.min(speed, 22) / 22;
     // a little wider at speed, so the road ahead and its edges stay in view
     const fov = Math.round(((this.view === "first" ? 68 : 60) + fast * 6) * 4) / 4;

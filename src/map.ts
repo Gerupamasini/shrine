@@ -38,6 +38,12 @@ export class VillageMap {
   private lastMini = 0;
   private hoverPlace: MapPlace | null = null;
   private drag: { x: number; y: number; vx: number; vz: number; moved: boolean } | null = null;
+  /** sights of the notebook: found ones filled, the others as rings to head for */
+  private marks: { x: number; z: number; found: boolean; name: string }[] = [];
+  setMarks(m: { x: number; z: number; found: boolean; name: string }[]) {
+    this.marks = m;
+    this.drawFull();
+  }
 
   constructor(
     private places: MapPlace[],
@@ -351,6 +357,25 @@ export class VillageMap {
       g.strokeRect(-q, -q, q * 2, q * 2);
       g.restore();
       if (named.has(p)) this.text(g, p.name, px, py + 17, 11, "#8e2716", 0.08, 600);
+    }
+    // sights of the notebook
+    for (const s of this.marks) {
+      const [sx, sy] = this.toScreen(s.x, s.z);
+      if (sx < -20 || sy < -20 || sx > w + 20 || sy > h + 20) continue;
+      g.beginPath();
+      g.arc(sx, sy, 6, 0, Math.PI * 2);
+      g.lineWidth = 2;
+      g.strokeStyle = "#7a3f1c";
+      if (s.found) {
+        g.fillStyle = "#c9734e";
+        g.fill();
+        g.stroke();
+        if (zoom > 1.35 && this.fits(boxes, s.name, sx, sy - 15, 10, 0.06)) this.text(g, s.name, sx, sy - 15, 10, "#6d3518", 0.06, 600);
+      } else {
+        g.setLineDash([3, 2.5]);
+        g.stroke();
+        g.setLineDash([]);
+      }
     }
     // the walker
     const [ax, ay] = this.toScreen(this.pose.x, this.pose.z);

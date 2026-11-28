@@ -305,6 +305,49 @@ export class Terrain {
               }
             }
             alb /= max(hs, 1e-4); nrm /= max(hs, 1e-4); armv /= max(hs, 1e-4);
+            // Rough summer grass seen from beyond the grass blades: tussocks with dark gaps between
+            // them, straw-coloured patches where it has dried and deeper green in the damp hollows,
+            // and a lumpy relief the low sun picks out. (The photo of a short lawn, filtered down to
+            // its mean colour, read as a mown golf course from a few metres off.)
+            float gw = wts[0] / max(total, 1e-4);
+            #ifdef TERRAIN_BAKE
+              float meadowFar = 1.0;
+            #else
+              float meadowFar = smoothstep(5.0, 24.0, length(vTW - cameraPosition));
+            #endif
+            if (gw * meadowFar > 0.02) {
+              vec2 mp = vTW.xz;
+              // (the noise is sheared a little along x so the clumps do not read as round bumps)
+              vec2 sp = vec2(mp.x * 0.8 + mp.y * 0.35, mp.y);
+              float c1 = vnoise(sp * 1.1), c2 = vnoise(sp * 0.33 + 5.2), c3 = vnoise(mp * 0.09 + 1.7);
+              float tuft = c1 * 0.3 + c2 * 0.4 + c3 * 0.3;
+              float dry = smoothstep(0.5, 0.82, vnoise(mp * 0.031 + 9.1)) * 0.65;
+              vec3 meadow = mix(vec3(0.052, 0.1, 0.03), vec3(0.11, 0.098, 0.046), dry) * mix(0.8, 1.12, tuft);
+              float k = gw * meadowFar;
+              alb = mix(alb, mix(alb * mix(0.84, 1.06, tuft), meadow, 0.55), k);
+              // soft relief of the clumps (the coarser octave): the low sun picks it out without
+              // turning the slope into a quilted mattress
+              vec2 e = vec2(0.35, 0.0);
+              float gx = vnoise((sp + e.xy) * 0.33 + 5.2) - c2, gz = vnoise((sp + e.yx) * 0.33 + 5.2) - c2;
+              nrm.xy += vec2(-gx, gz) * 0.55 * k;
+              armv.r *= mix(1.0, mix(0.78, 1.0, tuft), k);
+            }
+            // The precinct gravel (tamajari): the fallen needles and leaves of the grove drift over it
+            // towards the rim and lie in the hollows, it darkens where it stays damp, and moss creeps in
+            // from the edge. Without these it read as one flat grey sheet.
+            float gvw = wts[6] / max(total, 1e-4);
+            if (gvw > 0.02) {
+              vec2 mp = vTW.xz;
+              float grove = texture2D(tVeg, tuv).r;
+              float litter = smoothstep(0.62, 0.9, vnoise(mp * 1.3 + 3.3) * 0.45 + vnoise(mp * 0.31) * 0.3 + grove * 0.6);
+              vec3 litterCol = mix(vec3(0.075, 0.05, 0.028), vec3(0.11, 0.078, 0.04), vnoise(mp * 2.7));
+              vec3 mossCol = vec3(0.05, 0.075, 0.03);
+              float moss = smoothstep(0.35, 0.75, grove * 1.2 + (vnoise(mp * 0.9 + 1.1) - 0.5) * 0.5);
+              vec3 g = alb * mix(0.72, 1.06, vnoise(mp * 0.27 + 7.0));
+              g = mix(g, litterCol, litter * 0.7);
+              g = mix(g, mossCol, moss * 0.45);
+              alb = mix(alb, g, gvw);
+            }
             // macro variation (sun-bleached patches, damp hollows, forest shade)
             vec4 veg = texture2D(tVeg, tuv);
             float macro = vnoise(vTW.xz * 0.012) * 0.6 + vnoise(vTW.xz * 0.05) * 0.4;

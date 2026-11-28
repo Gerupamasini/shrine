@@ -244,6 +244,14 @@ export class FarTerrain implements System {
           diffuseColor.rgb = mix(diffuseColor.rgb, field, smoothstep(0.35, 0.65, vOpen));`,
         )
         .replace(
+          "#include <lights_fragment_end>",
+          `#include <lights_fragment_end>
+          // a forest canopy is not a smooth sheet: most of the light that falls on it lands in the
+          // shade of other crowns. Lit as the smooth mesh, the slopes facing the low sun came out as
+          // pale as bare earth (or snow) from the valley; the open fields keep the full light
+          reflectedLight.directDiffuse *= mix(0.42, 1.0, smoothstep(0.35, 0.65, vOpen));`,
+        )
+        .replace(
           "#include <normal_fragment_maps>",
           `if (clusterFade < 1.0) { // (the relief of the crowns fades with them)
             vec2 q = vFW.xz * 0.065; float a = 0.0, b = 0.0, c = 0.0;
