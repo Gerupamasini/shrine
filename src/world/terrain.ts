@@ -84,6 +84,54 @@ export function normalTexture(h: Heightfield) {
   return t;
 }
 
+/**
+ * A tiling texture of ground detail (32 m to the tile, 12.5 cm a texel), made once at load: R the
+ * tussocks of rough grass (octaves of 1 m and 3.2 m), G a slow octave (10.7 m), B/A the slope of the
+ * 3.2 m octave (for the relief the low sun picks out). The terrain shader reads it twice at two
+ * scales instead of working value noise out per pixel (eight lattice lookups each).
+ */
+export function meadowTexture(size = 256) {
+  const hashes = (period: number, seed: number) => {
+    const a = new Float32Array(period * period);
+    let s = seed;
+    for (let i = 0; i < a.length; i++) a[i] = ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
+    return a;
+  };
+  // value noise on a lattice of `period` cells across the tile, wrapping (so the tile repeats seamlessly)
+  const noise = (period: number, seed: number) => {
+    const h = hashes(period, seed), out = new Float32Array(size * size);
+    for (let y = 0; y < size; y++)
+      for (let x = 0; x < size; x++) {
+        const fx = (x / size) * period, fy = (y / size) * period;
+        const i = Math.floor(fx), j = Math.floor(fy), u = fx - i, v = fy - j;
+        const su = u * u * (3 - 2 * u), sv = v * v * (3 - 2 * v);
+        const at = (ii: number, jj: number) => h[(jj % period) * period + (ii % period)];
+        out[y * size + x] = (at(i, j) * (1 - su) + at(i + 1, j) * su) * (1 - sv) + (at(i, j + 1) * (1 - su) + at(i + 1, j + 1) * su) * sv;
+      }
+    return out;
+  };
+  const n1 = noise(32, 11), n2 = noise(10, 23), n3 = noise(3, 37);
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const k = y * size + x;
+      // (slope of the 3.2 m octave with a little of the 1 m one, over two texels: soft, never clipped)
+      const f = (xx: number, yy: number) => { const q = ((yy + size) % size) * size + ((xx + size) % size); return n2[q] + n1[q] * 0.35; };
+      const gx = (f(x + 2, y) - f(x - 2, y)) * 0.25, gz = (f(x, y + 2) - f(x, y - 2)) * 0.25;
+      data[k * 4] = Math.round((n1[k] * 0.43 + n2[k] * 0.57) * 255);
+      data[k * 4 + 1] = Math.round(n3[k] * 255);
+      data[k * 4 + 2] = Math.round(Math.min(1, Math.max(0, 0.5 + gx * 12)) * 255);
+      data[k * 4 + 3] = Math.round(Math.min(1, Math.max(0, 0.5 + gz * 12)) * 255);
+    }
+  const t = new T.DataTexture(data, size, size);
+  t.wrapS = t.wrapT = T.RepeatWrapping;
+  t.minFilter = T.LinearMipmapLinearFilter;
+  t.magFilter = T.LinearFilter;
+  t.generateMipmaps = true;
+  t.needsUpdate = true;
+  return t;
+}
+
 /** cells per side of a terrain block (150 m); each block is one mesh at a time. Beyond FAR_TIER m
  *  2 x 2 blocks are drawn as one mesh (300 m) */
 const BLOCK = 128, FAR_TIER = 400;
@@ -143,6 +191,7 @@ export class Terrain {
       tSplat2: { value: dataTexture(splat2) },
       tVeg: { value: dataTexture(veg) },
       tTerrainNormal: { value: this.normalMap },
+      tMeadow: { value: meadowTexture() },
       uExtent: { value: this.data.extent },
       uLayerScale: { value: [...TERRAIN_LAYERS.map((l) => 1 / l.size), ...Array(NL - TERRAIN_LAYERS.length).fill(1)] },
       uLayerTint: { value: [...TERRAIN_LAYERS.map((l) => new T.Color(...(l.tint as [number, number, number]))), ...Array(NL - TERRAIN_LAYERS.length).fill(new T.Color(1, 1, 1))] },
@@ -231,7 +280,7 @@ export class Terrain {
           #define LAYERS ${TERRAIN_LAYERS.length}
           varying vec3 vTW;
           uniform sampler2DArray tAlbedo, tNormal, tArm;
-          uniform sampler2D tSplat0, tSplat1, tSplat2, tVeg, tTerrainNormal;
+          uniform sampler2D tSplat0, tSplat1, tSplat2, tVeg, tTerrainNormal, tMeadow;
           uniform float uExtent, uWet;
           uniform float uLayerScale[12];
           uniform float uLayerFixed[12];
@@ -317,19 +366,20 @@ export class Terrain {
             #endif
             if (gw * meadowFar > 0.02) {
               vec2 mp = vTW.xz;
-              // (the noise is sheared a little along x so the clumps do not read as round bumps)
-              vec2 sp = vec2(mp.x * 0.8 + mp.y * 0.35, mp.y);
-              float c1 = vnoise(sp * 1.1), c2 = vnoise(sp * 0.33 + 5.2), c3 = vnoise(mp * 0.09 + 1.7);
-              float tuft = c1 * 0.3 + c2 * 0.4 + c3 * 0.3;
-              float dry = smoothstep(0.5, 0.82, vnoise(mp * 0.031 + 9.1)) * 0.65;
+              // (sheared a little along x so the clumps do not read as round bumps; the second read,
+              // turned and seven times larger, gives the dry patches and breaks up the tile)
+              // (both reads turned off the world axes, so no lattice lines up with the view or the slope)
+              vec4 m1 = texture2D(tMeadow, mat2(0.86, -0.51, 0.51, 0.86) * vec2(mp.x * 0.8 + mp.y * 0.35, mp.y) / 29.0);
+              vec4 m2 = texture2D(tMeadow, mat2(0.6, 0.8, -0.8, 0.6) * mp / 230.0 + 0.31);
+              float tuft = m1.r * 0.7 + m2.g * 0.3;
+              float dry = smoothstep(0.5, 0.82, m2.r) * 0.65;
               vec3 meadow = mix(vec3(0.052, 0.1, 0.03), vec3(0.11, 0.098, 0.046), dry) * mix(0.8, 1.12, tuft);
               float k = gw * meadowFar;
               alb = mix(alb, mix(alb * mix(0.84, 1.06, tuft), meadow, 0.55), k);
-              // soft relief of the clumps (the coarser octave): the low sun picks it out without
-              // turning the slope into a quilted mattress
-              vec2 e = vec2(0.35, 0.0);
-              float gx = vnoise((sp + e.xy) * 0.33 + 5.2) - c2, gz = vnoise((sp + e.yx) * 0.33 + 5.2) - c2;
-              nrm.xy += vec2(-gx, gz) * 0.55 * k;
+              // soft relief of the clumps: the low sun picks it out without turning the slope into a
+              // quilted mattress
+              vec2 grad = mat2(0.86, 0.51, -0.51, 0.86) * (m1.ba * 2.0 - 1.0);
+              nrm.xy += vec2(-grad.x, grad.y) * 0.12 * k;
               armv.r *= mix(1.0, mix(0.78, 1.0, tuft), k);
             }
             // The precinct gravel (tamajari): the fallen needles and leaves of the grove drift over it
@@ -339,11 +389,12 @@ export class Terrain {
             if (gvw > 0.02) {
               vec2 mp = vTW.xz;
               float grove = texture2D(tVeg, tuv).r;
-              float litter = smoothstep(0.62, 0.9, vnoise(mp * 1.3 + 3.3) * 0.45 + vnoise(mp * 0.31) * 0.3 + grove * 0.6);
-              vec3 litterCol = mix(vec3(0.075, 0.05, 0.028), vec3(0.11, 0.078, 0.04), vnoise(mp * 2.7));
+              vec4 q1 = texture2D(tMeadow, mp / 9.0 + 0.5), q2 = texture2D(tMeadow, vec2(-mp.y, mp.x) / 41.0);
+              float litter = smoothstep(0.62, 0.9, q1.r * 0.45 + q2.r * 0.3 + grove * 0.6);
+              vec3 litterCol = mix(vec3(0.075, 0.05, 0.028), vec3(0.11, 0.078, 0.04), q1.g);
               vec3 mossCol = vec3(0.05, 0.075, 0.03);
-              float moss = smoothstep(0.35, 0.75, grove * 1.2 + (vnoise(mp * 0.9 + 1.1) - 0.5) * 0.5);
-              vec3 g = alb * mix(0.72, 1.06, vnoise(mp * 0.27 + 7.0));
+              float moss = smoothstep(0.35, 0.75, grove * 1.2 + (q2.g - 0.5) * 0.5);
+              vec3 g = alb * mix(0.72, 1.06, q2.r);
               g = mix(g, litterCol, litter * 0.7);
               g = mix(g, mossCol, moss * 0.45);
               alb = mix(alb, g, gvw);

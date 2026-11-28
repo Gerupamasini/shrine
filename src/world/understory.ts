@@ -65,7 +65,9 @@ export class Understory implements System {
       }
     for (const leaf of [true, false])
       this.meshes.push(
-        cardField(land, rows.filter((r) => r.leaf === leaf), leaf ? "leaf" : "needle", leaf ? "#8f9a76" : "#7f8c6c", { nearFade: [7, 16], name: "understory", far: 160 }),
+        // (no shadows: under the canopy they fell in its shade anyway, and they were twenty draws
+        // of the shadow pass)
+        cardField(land, rows.filter((r) => r.leaf === leaf), leaf ? "leaf" : "needle", leaf ? "#8f9a76" : "#7f8c6c", { nearFade: [7, 16], name: "understory", far: 160, shadow: false }),
       );
     return rows.length;
   }
@@ -105,7 +107,7 @@ export function updateCardTiles(cam: T.Vector3) {
   tilesAt = cam.clone();
   for (const t of cardTiles) t.mesh.visible = t.center.distanceTo(cam) - t.radius < t.far;
 }
-export function cardField(land: Landscape, list: CardRow[], atlasName: string, color: string, opts: { nearFade?: [number, number]; name: string; tintRange?: [T.Color, T.Color]; far?: number }) {
+export function cardField(land: Landscape, list: CardRow[], atlasName: string, color: string, opts: { nearFade?: [number, number]; name: string; tintRange?: [T.Color, T.Color]; far?: number; shadow?: boolean }) {
   const g = crossedQuads();
   const atlas = land.lib.texture(`assets/foliage/${atlasName}-albedo.png`, true, false);
   atlas.flipY = false;
@@ -157,7 +159,7 @@ export function cardField(land: Landscape, list: CardRow[], atlasName: string, c
     const mesh = new T.InstancedMesh(tg, m, rows.length);
     rows.forEach((r, i) => mesh.setMatrixAt(i, mat.compose(new T.Vector3(r.x, r.y, r.z), q.setFromAxisAngle(up, r.yaw), new T.Vector3(r.s * 0.95, r.s, r.s * 0.95))));
     mesh.instanceMatrix.needsUpdate = true;
-    mesh.castShadow = true;
+    mesh.castShadow = opts.shadow ?? true;
     mesh.receiveShadow = true;
     mesh.computeBoundingSphere();
     mesh.name = opts.name;

@@ -148,7 +148,7 @@ export class VehicleFleet {
     }
   }
   /** the walker's field of view (their preference), restored on leaving a car */
-  walkFov = 60;
+  walkFov = 55;
   updateCamera(camera: T.PerspectiveCamera, dt: number) {
     const car = this.active;
     if (!car) { if (camera.fov !== this.walkFov) { camera.fov = this.walkFov; camera.near = .1; camera.updateProjectionMatrix(); } return false; }

@@ -150,9 +150,15 @@ export class FarTerrain implements System {
       return a + b < 1 ? p(i, j) + (p(i + 1, j) - p(i, j)) * a + (p(i, j + 1) - p(i, j)) * b
                        : p(i + 1, j + 1) + (p(i, j + 1) - p(i + 1, j + 1)) * (1 - a) + (p(i + 1, j) - p(i + 1, j + 1)) * (1 - b);
     };
-    // --- far ranges: outside the mid ring (a little overlap, kept just below it)
+    // --- far ranges: outside the mid ring (a little overlap, kept just below it). Out to ~4.4 km
+    // from the middle every vertex of the grid (36 m); beyond it every second one (73 m), where a
+    // cell is a few pixels across. Along the seam the in-between vertices are put on the line of the
+    // coarse edges, so the two meet without cracks.
     const base = pos.length / 3;
     const inMid = (x: number, z: number) => Math.abs(x) < mE / 2 - 60 && Math.abs(z) < mE / 2 - 60;
+    const c0 = (n - 1) / 2, kIn = 2 * Math.round(4400 / (E / (n - 1)) / 2);
+    const lo = c0 - kIn, hi = c0 + kIn;            // the fine square, on even vertices
+    const fine = lo % 2 === 0 && hi % 2 === 0 && (n - 1) % 2 === 0;
     for (let j = 0; j < n; j++)
       for (let i = 0; i < n; i++) {
         const x = (i / (n - 1) - 0.5) * E, z = (j / (n - 1) - 0.5) * E;
@@ -160,13 +166,32 @@ export class FarTerrain implements System {
         pos.push(x, far[j * fs * n0 + i * fs] - earth(x, z) - (inside ? 14 : 0), z);
         kind.push(0);
       }
+    if (fine) {
+      const y = (i: number, j: number) => pos[(base + j * n + i) * 3 + 1];
+      const setY = (i: number, j: number, v: number) => (pos[(base + j * n + i) * 3 + 1] = v);
+      for (let k = lo + 1; k < hi; k += 2) {
+        for (const e of [lo, hi]) {
+          setY(k, e, (y(k - 1, e) + y(k + 1, e)) / 2);
+          setY(e, k, (y(e, k - 1) + y(e, k + 1)) / 2);
+        }
+      }
+    }
+    const inFine = (i: number, j: number, s: number) => i >= lo && i + s <= hi && j >= lo && j + s <= hi;
     for (let j = 0; j < n - 1; j++)
       for (let i = 0; i < n - 1; i++) {
+        if (fine && !inFine(i, j, 1)) continue;
         const x = (i / (n - 1) - 0.5) * E, z = (j / (n - 1) - 0.5) * E, s = E / (n - 1);
         if (inMid(x, z) && inMid(x + s, z + s) && inMid(x + s, z) && inMid(x, z + s)) continue;
         const a = base + j * n + i;
         idx.push(a, a + n, a + 1, a + 1, a + n, a + n + 1);
       }
+    if (fine)
+      for (let j = 0; j < n - 2; j += 2)
+        for (let i = 0; i < n - 2; i += 2) {
+          if (inFine(i, j, 2)) continue;
+          const a = base + j * n + i;
+          idx.push(a, a + 2 * n, a + 2, a + 2, a + 2 * n, a + 2 * n + 2);
+        }
     // surface height as the meshes are triangulated (for placing the far trees on them)
     this.surface = (x: number, z: number) => {
       if (Math.abs(x) < mE / 2 - 1 && Math.abs(z) < mE / 2 - 1) return midSurface(x, z);

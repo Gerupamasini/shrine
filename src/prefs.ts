@@ -24,7 +24,7 @@ export const PACE: Record<Pace, { walk: number; run: number; label: string }> = 
 };
 
 const KEY = "natsukage.prefs";
-export const DEFAULTS: Prefs = { sensitivity: 1, invertY: false, fov: 60, headBob: true, pace: "normal", look: "hover" };
+export const DEFAULTS: Prefs = { sensitivity: 1, invertY: false, fov: 55, headBob: true, pace: "normal", look: "hover" };
 
 export function loadPrefs(): Prefs {
   try {
