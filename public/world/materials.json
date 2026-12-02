@@ -525,6 +525,17 @@
    "emissiveIntensity": 2.4,
    "roughness": 0.4
   },
+  "toro_fire": {
+   "color": "#2b1c0e",
+   "emissive": "#ffb066",
+   "emissiveIntensity": 0,
+   "roughness": 0.9,
+   "dusk": [
+    18.05,
+    18.75,
+    2.2
+   ]
+  },
   "cloth_white": {
    "color": "#e4e1d6",
    "roughness": 0.95,
@@ -725,10 +736,11 @@
    "id": "leafy_grass",
    "size": 3.2,
    "tint": [
+    0.3,
     0.54,
-    0.74,
-    0.45
-   ]
+    0.24
+   ],
+   "saturation": 0.55
   },
   {
    "id": "forest_leaves_02",

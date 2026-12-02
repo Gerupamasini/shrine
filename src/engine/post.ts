@@ -3,7 +3,7 @@ import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { QUALITY, type Quality } from "./quality";
 
 const VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
-type Stage = "main" | "ssao" | "rays" | "bloom" | "output";
+type Stage = "main" | "ssao" | "rays" | "bloom" | "exposure" | "output";
 
 /** depth to view position (shared by the AO passes) */
 const VIEW_POS = /* glsl */ `
@@ -28,6 +28,8 @@ const VIEW_POS = /* glsl */ `
  * distance: it grounds lanterns, steps, eaves, rocks and trunks near the walker.
  */
 export class Post {
+  /** mean scene luminance (before exposure) that the eye adaptation leaves as it is */
+  static AUTO_KEY = 0.07;
   target: T.WebGLRenderTarget;
   depth: T.DepthTexture;
   aoRT: T.WebGLRenderTarget;
@@ -49,6 +51,29 @@ export class Post {
   raysStrength = 0;
   bloomStrength = 0.14;
   aoIntensity = 1;
+  /**
+   * Eye adaptation: the scene's mean log luminance, metered centre-weighted on a 64 x 64 copy and
+   * averaged down its mip chain on the GPU, then eased frame to frame in a 1 x 1 target (no read
+   * back). The final pass scales the exposure by part of the way to a key value: the shade of the
+   * cedar grove and the precinct opens up as the eye would, a sunlit view stays as tuned.
+   */
+  lumRT: T.WebGLRenderTarget;
+  adaptRT: T.WebGLRenderTarget[];
+  private meter: FullScreenQuad;
+  private adapt: FullScreenQuad;
+  private adaptIdx = 0;
+  private snap = true;
+  /** next frame: take the metered exposure at once (after a teleport, in captures) */
+  snapExposure() {
+    this.snap = true;
+  }
+  /** the adapted mean luminance and the exposure factor it gives (reads the GPU: tools only) */
+  meteredExposure() {
+    const buf = new Uint16Array(4);
+    this.renderer.readRenderTargetPixels(this.adaptRT[this.adaptIdx], 0, 0, 1, 1, buf);
+    const meanLog = T.DataUtils.fromHalfFloat(buf[0]);
+    return { mean: Math.exp(meanLog), factor: Math.min(2.0, Math.max(0.8, Math.exp((Math.log(Post.AUTO_KEY) - meanLog) * 0.55))) };
+  }
   constructor(
     public renderer: T.WebGLRenderer,
     public scene: T.Scene,
@@ -65,6 +90,38 @@ export class Post {
       if (i < 4) this.bloomUp.push(new T.WebGLRenderTarget(1, 1, half));
     }
     const mat = (o: T.ShaderMaterialParameters) => new T.ShaderMaterial({ depthTest: false, depthWrite: false, vertexShader: VERT, ...o });
+    this.lumRT = new T.WebGLRenderTarget(64, 64, { type: T.HalfFloatType, format: T.RGFormat, depthBuffer: false, generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter, magFilter: T.LinearFilter });
+    this.adaptRT = [0, 1].map(() => new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType, format: T.RGFormat, depthBuffer: false }));
+    this.meter = new FullScreenQuad(
+      mat({
+        uniforms: { tScene: { value: this.target.texture } },
+        fragmentShader: /* glsl */ `
+          uniform sampler2D tScene; varying vec2 vUv;
+          void main() {
+            // four taps per texel of the 64 x 64 grid; the sky above the horizon counts less (it is
+            // not what the eye settles on), the middle of the view counts most
+            vec3 c = vec3(0.0);
+            for (int i = 0; i < 4; i++) c += texture2D(tScene, vUv + (vec2(float(i & 1), float(i >> 1)) - 0.5) / 128.0).rgb;
+            float l = dot(c * 0.25, vec3(0.2126, 0.7152, 0.0722));
+            vec2 d = (vUv - vec2(0.5, 0.45)) * vec2(1.3, 1.0);
+            float w = exp(-dot(d, d) * 5.0);
+            gl_FragColor = vec4(log(l + 1e-3) * w, w, 0.0, 1.0);
+          }`,
+      }),
+    );
+    this.adapt = new FullScreenQuad(
+      mat({
+        uniforms: { tLum: { value: this.lumRT.texture }, tPrev: { value: null }, uBlend: { value: 1 } },
+        fragmentShader: /* glsl */ `
+          uniform sampler2D tLum, tPrev; uniform float uBlend; varying vec2 vUv;
+          void main() {
+            vec2 m = textureLod(tLum, vec2(0.5), 6.0).rg;
+            float cur = m.x / max(m.y, 1e-4);
+            float prev = texture2D(tPrev, vec2(0.5)).r;
+            gl_FragColor = vec4(mix(prev, cur, uBlend), cur, 0.0, 1.0);
+          }`,
+      }),
+    );
     const proj = () => ({ tDepth: { value: this.depth }, uProjInv: { value: new T.Matrix4() }, uProj: { value: new T.Matrix4() } });
     this.ao = new FullScreenQuad(
       mat({
@@ -201,11 +258,12 @@ export class Post {
         uniforms: {
           tScene: { value: this.target.texture }, tAO: { value: this.blurRT.texture }, tRays: { value: this.raysRT.texture }, tBloom: { value: this.bloomUp[0].texture },
           uAO: { value: 1 }, uRays: { value: 0 }, uBloom: { value: 0 }, toneMappingExposure: { value: 1 },
+          tAdapt: { value: null }, uAutoKey: { value: Post.AUTO_KEY },
           uTime: { value: 0 }, uGrain: { value: 0.018 }, uVignette: { value: 0.22 }, uBloomTexel: { value: new T.Vector2() },
         },
         fragmentShader: /* glsl */ `
           #include <tonemapping_pars_fragment>
-          uniform sampler2D tScene, tAO, tRays, tBloom; uniform float uAO, uRays, uBloom, uTime, uGrain, uVignette; uniform vec2 uBloomTexel;
+          uniform sampler2D tScene, tAO, tRays, tBloom, tAdapt; uniform float uAO, uRays, uBloom, uTime, uGrain, uVignette, uAutoKey; uniform vec2 uBloomTexel;
           varying vec2 vUv;
           float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
           void main(){
@@ -217,6 +275,9 @@ export class Post {
                      + texture2D(tBloom, vUv + uBloomTexel * vec2(-0.5, 0.5)).rgb + texture2D(tBloom, vUv + uBloomTexel * vec2(0.5, 0.5)).rgb;
               c += b * 0.25 * uBloom;
             }
+            // eye adaptation: part of the way from the metered mean to the key, within a range
+            float meanLog = texture2D(tAdapt, vec2(0.5)).r;
+            c *= clamp(exp((log(uAutoKey) - meanLog) * 0.55), 0.8, 2.0);
             c = ACESFilmicToneMapping(c);
             c = sRGBTransferOETF(vec4(c, 1.0)).rgb;
             // film finish: vignette, a little more saturation, warm highlights, slightly cool shadows, gentle S-curve, grain
@@ -321,6 +382,18 @@ export class Post {
         }
         fu.uBloomTexel.value.set(1 / this.bloomUp[0].width, 1 / this.bloomUp[0].height);
       });
+    this.time("exposure", () => {
+      this.pass(this.meter, this.lumRT);
+      const a = (this.adapt.material as T.ShaderMaterial).uniforms;
+      const prev = this.adaptRT[this.adaptIdx], next = this.adaptRT[1 - this.adaptIdx];
+      a.tPrev.value = prev.texture;
+      // (eased with a time constant of about a second, as the eye settles)
+      a.uBlend.value = this.snap ? 1 : 1 - Math.exp(-Math.max(dt, 0) / 1.2);
+      this.snap = false;
+      this.pass(this.adapt, next);
+      this.adaptIdx = 1 - this.adaptIdx;
+      fu.tAdapt.value = next.texture;
+    });
     this.time("output", () => {
       fu.toneMappingExposure.value = r.toneMappingExposure;
       fu.uTime.value += dt;

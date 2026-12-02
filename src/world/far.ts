@@ -5,9 +5,10 @@ import type { Landscape, System } from "./landscape";
 import { decodePng16 } from "./grass";
 
 /**
- * The land beyond the map, in two rings. Mid: the same eroded hills as the map itself for
- * 1.6 km on every side (mid-heightmap.png, 12.5 m cells) - the spurs and side valleys that
- * make the ridgelines around the village. Far: broad ranges out to 7 km for the horizon.
+ * The land beyond the map: the river's whole catchment, 14 km square, grown around the map by the
+ * same erosion as its hills (tools/world/beyond.py), in two rings. Mid: 1.6 km on every side
+ * (mid-heightmap.png, every second 6.25 m sample: 12.5 m cells) - the spurs and side valleys right
+ * around the village. Far: out to 7 km (far-heightmap.png, every `meshStride`-th 18 m sample).
  * Inside the map the detailed terrain is used. Shaded as forested slopes (open valley floors
  * outside the map as fields); aerial perspective does most of the work at these distances.
  */
@@ -104,7 +105,8 @@ export class FarTerrain implements System {
       fetch(publicUrl("world/" + meta.mid.file)).then((r) => r.arrayBuffer()).then((b) => decodePng16(b, { minHeight: meta.mid.minHeight, range: meta.mid.range })),
       new T.ImageLoader().loadAsync(publicUrl("world/" + meta.mid.cover)),
     ]);
-    const n = meta.resolution as number, E = meta.extent as number;
+    const n0 = meta.resolution as number, E = meta.extent as number;
+    const fs = (meta.meshStride as number | undefined) ?? 1, n = (n0 - 1) / fs + 1;   // far mesh: every fs-th sample
     const mn = meta.mid.resolution as number, mE = meta.mid.extent as number;
     const h = this.land.world.height, half = this.land.world.data.extent / 2;
     // land cover of the mid ring (G = open valley floor)
@@ -148,23 +150,48 @@ export class FarTerrain implements System {
       return a + b < 1 ? p(i, j) + (p(i + 1, j) - p(i, j)) * a + (p(i, j + 1) - p(i, j)) * b
                        : p(i + 1, j + 1) + (p(i, j + 1) - p(i + 1, j + 1)) * (1 - a) + (p(i + 1, j) - p(i + 1, j + 1)) * (1 - b);
     };
-    // --- far ranges: outside the mid ring (a little overlap, kept just below it)
+    // --- far ranges: outside the mid ring (a little overlap, kept just below it). Out to ~4.4 km
+    // from the middle every vertex of the grid (36 m); beyond it every second one (73 m), where a
+    // cell is a few pixels across. Along the seam the in-between vertices are put on the line of the
+    // coarse edges, so the two meet without cracks.
     const base = pos.length / 3;
     const inMid = (x: number, z: number) => Math.abs(x) < mE / 2 - 60 && Math.abs(z) < mE / 2 - 60;
+    const c0 = (n - 1) / 2, kIn = 2 * Math.round(4400 / (E / (n - 1)) / 2);
+    const lo = c0 - kIn, hi = c0 + kIn;            // the fine square, on even vertices
+    const fine = lo % 2 === 0 && hi % 2 === 0 && (n - 1) % 2 === 0;
     for (let j = 0; j < n; j++)
       for (let i = 0; i < n; i++) {
         const x = (i / (n - 1) - 0.5) * E, z = (j / (n - 1) - 0.5) * E;
         const inside = Math.abs(x) < mE / 2 && Math.abs(z) < mE / 2;
-        pos.push(x, far[j * n + i] - earth(x, z) - (inside ? 14 : 0), z);
+        pos.push(x, far[j * fs * n0 + i * fs] - earth(x, z) - (inside ? 14 : 0), z);
         kind.push(0);
       }
+    if (fine) {
+      const y = (i: number, j: number) => pos[(base + j * n + i) * 3 + 1];
+      const setY = (i: number, j: number, v: number) => (pos[(base + j * n + i) * 3 + 1] = v);
+      for (let k = lo + 1; k < hi; k += 2) {
+        for (const e of [lo, hi]) {
+          setY(k, e, (y(k - 1, e) + y(k + 1, e)) / 2);
+          setY(e, k, (y(e, k - 1) + y(e, k + 1)) / 2);
+        }
+      }
+    }
+    const inFine = (i: number, j: number, s: number) => i >= lo && i + s <= hi && j >= lo && j + s <= hi;
     for (let j = 0; j < n - 1; j++)
       for (let i = 0; i < n - 1; i++) {
+        if (fine && !inFine(i, j, 1)) continue;
         const x = (i / (n - 1) - 0.5) * E, z = (j / (n - 1) - 0.5) * E, s = E / (n - 1);
         if (inMid(x, z) && inMid(x + s, z + s) && inMid(x + s, z) && inMid(x, z + s)) continue;
         const a = base + j * n + i;
         idx.push(a, a + n, a + 1, a + 1, a + n, a + n + 1);
       }
+    if (fine)
+      for (let j = 0; j < n - 2; j += 2)
+        for (let i = 0; i < n - 2; i += 2) {
+          if (inFine(i, j, 2)) continue;
+          const a = base + j * n + i;
+          idx.push(a, a + 2 * n, a + 2, a + 2, a + 2 * n, a + 2 * n + 2);
+        }
     // surface height as the meshes are triangulated (for placing the far trees on them)
     this.surface = (x: number, z: number) => {
       if (Math.abs(x) < mE / 2 - 1 && Math.abs(z) < mE / 2 - 1) return midSurface(x, z);
@@ -240,6 +267,14 @@ export class FarTerrain implements System {
           vec2 fc = floor(vFW.xz / vec2(46.0, 24.0));
           vec3 field = mix(vec3(0.075, 0.13, 0.03), vec3(0.11, 0.15, 0.045), fh(fc * 0.37)) * (0.9 + 0.2 * fn(vFW.xz * 0.05));
           diffuseColor.rgb = mix(diffuseColor.rgb, field, smoothstep(0.35, 0.65, vOpen));`,
+        )
+        .replace(
+          "#include <lights_fragment_end>",
+          `#include <lights_fragment_end>
+          // a forest canopy is not a smooth sheet: most of the light that falls on it lands in the
+          // shade of other crowns. Lit as the smooth mesh, the slopes facing the low sun came out as
+          // pale as bare earth (or snow) from the valley; the open fields keep the full light
+          reflectedLight.directDiffuse *= mix(0.42, 1.0, smoothstep(0.35, 0.65, vOpen));`,
         )
         .replace(
           "#include <normal_fragment_maps>",

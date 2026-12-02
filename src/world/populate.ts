@@ -10,6 +10,7 @@ import { Understory, crops } from "./understory";
 import { Smoke } from "./smoke";
 import { Signs } from "./signs";
 import { Dragonflies } from "./insects";
+import { Lanterns } from "./lanterns";
 import * as T from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { publicUrl } from "../urls";
@@ -69,6 +70,7 @@ export async function populate(land: Landscape, progress: (p: number, label: str
   land.add(new River(land, wt));
   land.add(smoke);
   land.add(new Dragonflies(land, wt, () => land.lighting.elevation));
+  land.add(new Lanterns(land));
   crops(land);
   irrigationWorks(land);
   freezeStatic(land);

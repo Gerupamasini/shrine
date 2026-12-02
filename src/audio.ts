@@ -149,6 +149,63 @@ export class Soundscape {
     }
     this.status = "playing";
   }
+  /** At the offertory box: the bell above it shaken by its rope (a cluster of small brass bells,
+   *  each a few inharmonic partials, struck again and again as the rope swings), then two claps. */
+  pray() {
+    const ctx = this.context;
+    if (!ctx || this.muted) return;
+    const t0 = ctx.currentTime + 0.05;
+    const bus = new GainNode(ctx, { gain: 0.16 });
+    bus.connect(this.master);
+    for (let k = 0; k < 14; k++) {
+      const t = t0 + k * 0.075 + Math.random() * 0.03;
+      const g = new GainNode(ctx, { gain: 0 });
+      const amp = (1 - k / 16) * (0.6 + Math.random() * 0.4);
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(amp, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + 1.4);
+      g.connect(bus);
+      const base = 1450 + Math.random() * 160;
+      for (const [r, a] of [[1, 1], [2.32, 0.5], [3.9, 0.28], [5.4, 0.12]] as const) {
+        const o = new OscillatorNode(ctx, { type: "sine", frequency: base * r });
+        const og = new GainNode(ctx, { gain: a });
+        o.connect(og).connect(g);
+        o.start(t);
+        o.stop(t + 1.5);
+      }
+    }
+    // two claps after the bow: short bursts of filtered noise with a little room
+    const len = Math.floor(ctx.sampleRate * 0.12);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.012));
+    for (const at of [2.6, 3.15]) {
+      const s = new AudioBufferSourceNode(ctx, { buffer: buf });
+      const bp = new BiquadFilterNode(ctx, { type: "bandpass", frequency: 1300, Q: 0.9 });
+      const g = new GainNode(ctx, { gain: 0.9 });
+      s.connect(bp).connect(g).connect(this.master);
+      s.start(t0 + at);
+    }
+  }
+  /** A small, soft wind-bell (furin) note when a sight is found: two inharmonic partials of a thin
+   *  glass bell, a quick strike and a long ring, quiet under the cicadas. */
+  notice() {
+    const ctx = this.context;
+    if (!ctx || this.muted) return;
+    const t0 = ctx.currentTime + 0.02;
+    const out = new GainNode(ctx, { gain: 0 });
+    out.gain.setValueAtTime(0, t0);
+    out.gain.linearRampToValueAtTime(0.09, t0 + 0.006);
+    out.gain.exponentialRampToValueAtTime(0.0005, t0 + 2.6);
+    out.connect(this.master);
+    for (const [f, g] of [[2093, 1], [5230, 0.35], [7480, 0.12]] as const) {
+      const o = new OscillatorNode(ctx, { type: "sine", frequency: f });
+      const og = new GainNode(ctx, { gain: g });
+      o.connect(og).connect(out);
+      o.start(t0);
+      o.stop(t0 + 2.7);
+    }
+  }
   private chimeAt = -1e9;
   /**
    * The village radio's evening chime (bosai musen, 18:00 in summer): "Yuyake Koyake", melody by

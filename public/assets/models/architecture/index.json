@@ -444,7 +444,7 @@
    ],
    "materials": [
     "stone_granite",
-    "stone_dark"
+    "toro_fire"
    ]
   },
   "toro_1": {
@@ -461,7 +461,7 @@
    ],
    "materials": [
     "stone_granite",
-    "stone_dark",
+    "toro_fire",
     "stone_moss"
    ]
   },

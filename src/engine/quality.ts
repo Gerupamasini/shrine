@@ -29,7 +29,7 @@ export const QUALITY = {
     pixelRatio: 1,
     shadow: { cascades: 3, far: 520, near: 2048, farSize: 2048 },
     terrain: { tolerance: 1.5, farMaterial: 220 },
-    trees: { lod0: 45, lod1: 140, thin: 900, keep: 0.4 },
+    trees: { lod0: 38, lod1: 120, thin: 900, keep: 0.4 },
     grass: { density: 0.8, radius: 0.88, riceLayers: 160 },
     clutter: 1,
     buildings: { lod: 60, detail: 110 },

@@ -14,6 +14,9 @@ import { VillageMap } from "./map";
 import { VehicleFleet } from "./vehicles/fleet";
 import { DrivingHud } from "./vehicles/hud";
 import { Profiler, type FrameRecord } from "./engine/profiler";
+import { loadPrefs, savePrefs, PACE, type Pace } from "./prefs";
+import { Notebook, sightsOf } from "./discoveries";
+import { TouchControls } from "./touch";
 
 installAtmosphere();
 const $ = <E extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as E;
@@ -35,6 +38,12 @@ let villageMap: VillageMap | null = null;
 let elapsed = 0, fps = 0, frames = 0, measure = 0, acc = 0, timeOfDay = 18;
 const keys = new Set<string>();
 const drivingHud = new DrivingHud($("vehicle-hud"));
+const prefs = loadPrefs();
+camera.fov = prefs.fov;
+let notebook: Notebook | null = null;
+let touch: TouchControls | null = null;
+/** run toggled from a gamepad (stick click) or the touch button */
+let padRun = false;
 
 function fail(e: unknown) {
   console.error(e);
@@ -136,16 +145,21 @@ addEventListener("mousemove", (e) => {
   hover.x = e.clientX / innerWidth;
   hover.y = e.clientY / innerHeight;
   hover.inside = !overUi(e.target);
-  if (locked || dragging || hover.inside) {
+  if (locked || dragging || (hover.inside && prefs.look === "hover")) {
     if (vehicles?.active) { vehicles.look(e.movementX, e.movementY); return; }
-    yaw -= e.movementX * 0.0018;
-    pitch = T.MathUtils.clamp(pitch - e.movementY * 0.0018, -1.45, 1.45);
+    turnView(e.movementX, e.movementY);
   }
 });
 document.addEventListener("mouseleave", () => (hover.inside = false));
 addEventListener("blur", () => (hover.inside = false));
+/** turn the view by a pointer movement (px), with the walker's sensitivity and inversion */
+function turnView(dx: number, dy: number) {
+  const k = 0.0018 * prefs.sensitivity;
+  yaw -= dx * k;
+  pitch = T.MathUtils.clamp(pitch - dy * k * (prefs.invertY ? -1 : 1), -1.45, 1.45);
+}
 function edgeTurn(dt: number) {
-  if (vehicles?.active) return;
+  if (vehicles?.active || prefs.look !== "hover") return;
   if (locked || !hover.inside || !started || paused()) return;
   const EDGE = 0.06;
   const l = 1 - Math.min(hover.x / EDGE, 1), r = 1 - Math.min((1 - hover.x) / EDGE, 1);
@@ -160,7 +174,7 @@ function setFree(v: boolean) {
   $<HTMLInputElement>("free").checked = v;
 }
 addEventListener("keydown", (e) => {
-  if ((e.target as HTMLElement).matches("input,select")) return;
+  if ((e.target as HTMLElement).matches?.("input,select")) return;
   if (["KeyW", "KeyA", "KeyS", "KeyD", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.code)) e.preventDefault();
   keys.add(e.code);
   if (e.repeat) return;
@@ -240,6 +254,7 @@ function goto(name: string) {
   pitch = T.MathUtils.degToRad(l[4] ?? 0);
   keys.clear();
   updateCamera(0);
+  post?.snapExposure();
 }
 document.querySelectorAll<HTMLButtonElement>("[data-place]").forEach((b) => (b.onclick = () => (goto(b.dataset.place!), setSettings(false))));
 
@@ -247,8 +262,8 @@ function updateCamera(dt: number) {
   if (vehicles?.updateCamera(camera, dt)) return;
   edgeTurn(dt);
   camera.position.copy(walker.position);
-  if (!walker.free && walker.grounded && walker.speed > 0.2) camera.position.y += Math.sin(walker.bob * Math.PI * 2) * 0.018 * Math.min(1, walker.speed / 1.5);
-  if (!walker.free) camera.position.y -= Math.sin(Math.min(1, walker.landing) * Math.PI) * 0.12;
+  if (prefs.headBob && !walker.free && walker.grounded && walker.speed > 0.2) camera.position.y += Math.sin(walker.bob * Math.PI * 2) * 0.018 * Math.min(1, walker.speed / 1.5);
+  if (prefs.headBob && !walker.free) camera.position.y -= Math.sin(Math.min(1, walker.landing) * Math.PI) * 0.12;
   camera.rotation.set(pitch, yaw, 0);
   void dt;
 }
@@ -292,6 +307,9 @@ function updateVehicleHud() {
   document.body.classList.toggle("driving", !!active);
   $("vehicle-hud").hidden = !started || paused() || !active;
   $("vehicle-prompt").hidden = !started || paused() || !!active || !vehicles.nearest();
+  const shrine = !active && !vehicles.nearest() && started && !paused() && atShrine();
+  $("act-prompt").hidden = !shrine;
+  touch?.offerUse(active ? "降りる" : vehicles.nearest() ? "乗る" : shrine ? "参る" : null);
   if (active) {
     const speed = active.sim.speed;
     if (Math.abs(speed) < .3 && vehicles.message === "停車してから E で降りる") vehicles.message = "";
@@ -300,13 +318,17 @@ function updateVehicleHud() {
     $("vehicle-notice").textContent = vehicles.message;
   }
 }
+/** the walking stick of a gamepad or of the touch screen this step: x right, y forward */
+let stick = { x: 0, y: 0 };
 function intent() {
   const d = new T.Vector3(
-    (keys.has("KeyD") ? 1 : 0) - (keys.has("KeyA") ? 1 : 0),
+    (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0),
     walker.free ? (keys.has("KeyE") ? 1 : 0) - (keys.has("KeyQ") ? 1 : 0) : 0,
-    (keys.has("KeyS") ? 1 : 0) - (keys.has("KeyW") ? 1 : 0),
+    (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0) - (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0),
   );
   if (d.lengthSq() > 0) d.normalize();
+  // a stick walks as far as it is tilted (keys always at full pace)
+  else if (Math.hypot(stick.x, stick.y) > 0.05) d.set(stick.x, 0, -stick.y).clampLength(0, 1);
   if (walker.free) d.applyEuler(new T.Euler(pitch, yaw, 0, "YXZ"));
   else d.applyAxisAngle(T.Object3D.DEFAULT_UP, yaw);
   return d;
@@ -314,6 +336,11 @@ function intent() {
 function frame(dt: number, wall: number) {
   elapsed += dt;
   if (!ready) return;
+  if (touch?.active && started && !paused()) {
+    const l = touch.consumeLook();
+    if (vehicles.active) vehicles.look(l.dx, l.dy);
+    else turnView(l.dx, l.dy);
+  }
   acc = Math.min(acc + dt, 0.2);
   while (acc >= 1 / 60) {
     simulationStep(1 / 60);
@@ -323,6 +350,10 @@ function frame(dt: number, wall: number) {
   vehicles.sync(); updateVehicleHud();
   const heading = vehicles.active ? new T.Euler().setFromQuaternion(vehicles.active.sim.rotation, "YXZ").y + Math.PI : yaw;
   villageMap?.update(walker.position.x, walker.position.z, heading, performance.now());
+  if (started && !paused() && !walker.free) {
+    const at = vehicles.active?.sim.position ?? walker.position;
+    if (notebook?.visit(at.x, at.z)) audio.notice();
+  }
   land.update(dt, elapsed);
   audio.update(camera, land.world, timeOfDay);
   const ap = vehicles.active?.sim.position ?? walker.position;
@@ -346,7 +377,29 @@ function frame(dt: number, wall: number) {
       .join(", ")}\n${walker.free ? "FREE" : walker.grounded ? "GROUNDED" : "AIR"} · ${audio.status}`;
   }
 }
+/** in front of the offertory box, facing the hall: a bow, the bell and two claps */
+let prayedAt = -1e9;
+function atShrine() {
+  const o = land.world.data.objects.find((x) => x.asset === "saisen");
+  if (!o || vehicles.active || walker.free) return false;
+  const dx = o.position[0] - walker.position.x, dz = o.position[2] - walker.position.z, d = Math.hypot(dx, dz);
+  if (d > 4.2 || d < 0.4 || Math.abs(walker.position.y - 1.62 - o.position[1]) > 1.5) return false;
+  // facing it: the view's forward is (-sin yaw, -cos yaw)
+  return (-Math.sin(yaw) * dx - Math.cos(yaw) * dz) / d > 0.55;
+}
+function pray() {
+  if (elapsed - prayedAt < 5) return;
+  prayedAt = elapsed;
+  audio.pray();
+  const el = $("toast");
+  el.innerHTML = "<small>熊野神社</small><strong>お参りしました</strong><span>二礼、二拍手、一礼。</span>";
+  el.hidden = false;
+  el.classList.remove("out");
+  setTimeout(() => el.classList.add("out"), 4200);
+  setTimeout(() => (el.hidden = true), 4900);
+}
 function enterOrExit() {
+  if (!vehicles.active && !vehicles.nearest() && atShrine()) return pray();
   if (vehicles.active) {
     const q = vehicles.active.sim.rotation;
     if (vehicles.exit()) { yaw = new T.Euler().setFromQuaternion(q, "YXZ").y + Math.PI; pitch = 0; }
@@ -354,33 +407,60 @@ function enterOrExit() {
   keys.clear(); updateCamera(0); updateVehicleHud();
 }
 function toggleDriveView() { vehicles.toggleView(); updateCamera(0); updateVehicleHud(); }
-/** A gamepad (standard mapping) while driving: left stick steers, right trigger drives, left
- *  trigger brakes and reverses, B is the brake; Y gets in and out, X switches the view. */
+/** A gamepad (standard mapping). Walking: left stick walks, right stick looks, A jumps, a click of
+ *  the left stick (or holding the right trigger) runs. Driving: left stick steers, right trigger
+ *  drives, left trigger brakes and reverses, B is the brake. Y gets in and out, X switches the
+ *  driving view, Back opens the map and Start the settings. */
 const padWas: boolean[] = [];
 function gamepad() {
   const pad = [...(navigator.getGamepads?.() ?? [])].find((p) => p && p.connected && p.mapping === "standard");
   if (!pad) return null;
   const pressed = (i: number) => { const now = !!pad.buttons[i]?.pressed, edge = now && !padWas[i]; padWas[i] = now; return edge; };
+  const dz = (v: number, dead = 0.14) => (Math.abs(v) < dead ? 0 : Math.sign(v) * (Math.abs(v) - dead) / (1 - dead));
+  if (ready && started) {
+    if (pressed(9)) setSettings(!settingsOpen);
+    if (pressed(8) && !settingsOpen) villageMap?.toggle();
+  }
   if (ready && started && !paused() && !walker.free) {
     if (pressed(3)) enterOrExit();
     if (pressed(2) && vehicles.active) toggleDriveView();
+    if (pressed(0) && !vehicles.active) walker.jump();
+    if (pressed(10)) padRun = !padRun;
   }
-  const x = pad.axes[0] ?? 0, dead = 0.14;
-  const steer = Math.abs(x) < dead ? 0 : Math.sign(x) * ((Math.abs(x) - dead) / (1 - dead)) ** 1.6;
-  return { steer, throttle: (pad.buttons[7]?.value ?? 0) - (pad.buttons[6]?.value ?? 0), brake: !!pad.buttons[1]?.pressed };
+  const x = pad.axes[0] ?? 0;
+  const steer = Math.sign(dz(x)) * Math.abs(dz(x)) ** 1.6;
+  return {
+    steer, throttle: (pad.buttons[7]?.value ?? 0) - (pad.buttons[6]?.value ?? 0), brake: !!pad.buttons[1]?.pressed,
+    walk: { x: dz(pad.axes[0] ?? 0, 0.18), y: -dz(pad.axes[1] ?? 0, 0.18) },
+    look: { x: dz(pad.axes[2] ?? 0, 0.12), y: dz(pad.axes[3] ?? 0, 0.12) },
+    run: (pad.buttons[7]?.value ?? 0) > 0.5,
+  };
 }
 function simulationStep(dt: number) {
   const pad = gamepad();
+  const ts = touch?.move ?? { x: 0, y: 0 };
   if (vehicles.active) {
     if (!started || paused()) return;
     const kThrottle = (keys.has("KeyW") || keys.has("ArrowUp") ? 1 : 0) - (keys.has("KeyS") || keys.has("ArrowDown") ? 1 : 0);
     const kSteer = (keys.has("KeyD") || keys.has("ArrowRight") ? 1 : 0) - (keys.has("KeyA") || keys.has("ArrowLeft") ? 1 : 0);
     vehicles.step(dt, {
-      throttle: kThrottle || (pad && Math.abs(pad.throttle) > 0.05 ? pad.throttle : 0),
-      steer: kSteer || (pad?.steer ?? 0),
+      throttle: kThrottle || (pad && Math.abs(pad.throttle) > 0.05 ? pad.throttle : 0) || ts.y,
+      steer: kSteer || (pad?.steer ?? 0) || ts.x,
       brake: keys.has("Space") || !!pad?.brake,
     });
-  } else walker.move(started && !paused() ? intent() : new T.Vector3(), dt, keys.has("ShiftLeft") || keys.has("ShiftRight"));
+    return;
+  }
+  // the stick of a gamepad, else of the touch screen; the right stick turns the view
+  stick = pad && Math.hypot(pad.walk.x, pad.walk.y) > 0.05 ? pad.walk : ts;
+  if (pad && started && !paused()) {
+    const k = 2.6 * prefs.sensitivity * dt;
+    yaw -= pad.look.x * k;
+    pitch = T.MathUtils.clamp(pitch - pad.look.y * k * 0.75 * (prefs.invertY ? -1 : 1), -1.45, 1.45);
+  }
+  const run = keys.has("ShiftLeft") || keys.has("ShiftRight") || padRun || !!pad?.run || !!touch?.run;
+  walker.move(started && !paused() ? intent() : new T.Vector3(), dt, run);
+  // (a stick let go stops the toggled run, as on most pads)
+  if (padRun && Math.hypot(stick.x, stick.y) < 0.05) padRun = false;
 }
 let last = performance.now();
 const CAPTURE = params.has("capture");
@@ -464,6 +544,43 @@ function runProfile(o: ProfileOpts) {
     /** far shadow cascades redrawn during the recorded frames; terrain blocks made so far */
     farDraws, terrain: { ...land.terrain.stats } };
 }
+/** the walker's preferences: settings panel <-> prefs (saved in this browser) */
+function applyPrefs() {
+  const pace = PACE[prefs.pace];
+  if (walker) (walker.walkSpeed = pace.walk), (walker.runSpeed = pace.run);
+  if (vehicles) vehicles.walkFov = prefs.fov;
+  if (camera.fov !== prefs.fov && !vehicles?.active) (camera.fov = prefs.fov), camera.updateProjectionMatrix();
+  $<HTMLSelectElement>("pref-pace").value = prefs.pace;
+  $<HTMLSelectElement>("pref-look").value = prefs.look;
+  $<HTMLInputElement>("pref-sens").value = String(prefs.sensitivity);
+  $("pref-sens-value").textContent = prefs.sensitivity.toFixed(1);
+  $<HTMLInputElement>("pref-fov").value = String(prefs.fov);
+  $("pref-fov-value").textContent = `${prefs.fov}°`;
+  $<HTMLInputElement>("pref-invert").checked = prefs.invertY;
+  $<HTMLInputElement>("pref-bob").checked = prefs.headBob;
+  savePrefs(prefs);
+}
+$<HTMLSelectElement>("pref-pace").onchange = (e) => ((prefs.pace = (e.target as HTMLSelectElement).value as Pace), applyPrefs());
+$<HTMLSelectElement>("pref-look").onchange = (e) => ((prefs.look = (e.target as HTMLSelectElement).value as "hover" | "click"), applyPrefs());
+$<HTMLInputElement>("pref-sens").oninput = (e) => ((prefs.sensitivity = +(e.target as HTMLInputElement).value), applyPrefs());
+$<HTMLInputElement>("pref-fov").oninput = (e) => ((prefs.fov = +(e.target as HTMLInputElement).value), applyPrefs());
+$<HTMLInputElement>("pref-invert").onchange = (e) => ((prefs.invertY = (e.target as HTMLInputElement).checked), applyPrefs());
+$<HTMLInputElement>("pref-bob").onchange = (e) => ((prefs.headBob = (e.target as HTMLInputElement).checked), applyPrefs());
+function showSights() {
+  if (!notebook) return;
+  const nb = notebook;
+  $("sights-count").textContent = `${nb.count} / ${nb.sights.length}`;
+  const ul = $("sights-list");
+  ul.innerHTML = "";
+  for (const s of nb.sights) {
+    const li = document.createElement("li");
+    const found = nb.found.has(s.key);
+    li.textContent = found ? s.name : "？？？";
+    li.classList.toggle("found", found);
+    ul.append(li);
+  }
+  villageMap?.setMarks(nb.sights.map((s) => ({ x: s.x, z: s.z, found: nb.found.has(s.key), name: s.name })));
+}
 async function boot() {
   renderer = new T.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", stencil: false });
   renderer.outputColorSpace = T.SRGBColorSpace;
@@ -476,7 +593,10 @@ async function boot() {
     ready = false;
     fail(Error("WebGL context lost"));
   });
-  const progress = (p: number, label: string) => ($("loading").textContent = `${label}　${Math.round(p * 100)}%`);
+  const progress = (p: number, label: string) => {
+    $("loading").textContent = `${label}　${Math.round(p * 100)}%`;
+    ($("load-bar").firstElementChild as HTMLElement).style.width = `${Math.round(p * 100)}%`;
+  };
   progress(0.01, "地形データを読み込んでいます");
   const world = await loadWorld();
   land = new Landscape(renderer, camera, world);
@@ -489,7 +609,9 @@ async function boot() {
   await land.load(progress);
   await populate(land, progress);
   walker = await physics;
+  applyPrefs();
   vehicles = new VehicleFleet(land, walker);
+  vehicles.walkFov = prefs.fov;
   progress(.96, "車両を準備しています");
   await vehicles.load();
   progress(0.98, "仕上げています");
@@ -525,6 +647,17 @@ async function boot() {
     }
   });
   villageMap.load().catch((e) => console.warn("map unavailable", e));
+  // the notebook of sights: found ones are listed in the settings and ringed on the map
+  notebook = new Notebook(sightsOf(world.data), showSights);
+  showSights();
+  $("sights-reset").onclick = () => notebook?.reset();
+  // touch controls, from the first touch on the scene
+  touch = new TouchControls(canvas, {
+    jump: () => !vehicles.active && walker.jump(),
+    map: () => villageMap?.toggle(),
+    use: () => enterOrExit(),
+    enabled: () => ready && started && !paused(),
+  });
   ready = true;
   enter.disabled = false;
   $("loading").textContent = "準備ができました";
@@ -610,6 +743,7 @@ async function boot() {
     chime: () => audio.chime(towerPoint(), 0),
     setQuality,
     renderFrames: (n: number) => {
+      post.snapExposure();
       for (let i = 0; i < n; i++) {
         vehicles.sync(); updateVehicleHud();
         updateCamera(0);
